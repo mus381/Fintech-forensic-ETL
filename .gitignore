@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+*.egg-info/
+
+# Data files (don't commit raw data to git)
+data/raw/*.csv
+data/clean/*.csv
+data/staging/*.csv
+
+# Keep manifest files (small, important)
+!data/raw/manifest.json
+
+# OS files
+.DS_Store
+run*.txt
+
+# IDE
+.vscode/
+.idea/

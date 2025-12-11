@@ -1,0 +1,13 @@
+version: '3.8'
+
+services:
+  etl:
+    build: .
+    container_name: fintech-etl
+    volumes:
+      - ./src:/app/src
+      - ./tests:/app/tests
+      - ./data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+    command: tail -f /dev/null  # Keep container running for interactive use
