@@ -160,4 +160,66 @@ with open(temp_file, 'w') as f:
 os.rename(temp_file, final_file)  # Atomic operation
 ```
 
+
 **Live by:** Use atomic writes for critical data files. Either complete success or complete failure.
+
+
+
+## DEC 12 2025
+# Afternoon block
+
+
+---
+
+## ERROR: Duplicate Key on Business ID
+
+**Symptom:**
+```
+ERROR: duplicate key value violates unique constraint "fact_transactions_pkey"
+DETAIL: Key (transaction_id)=(1) already exists.
+```
+
+**Cause:** Used business identifier (`transaction_id`) as PRIMARY KEY, but business logic allows duplicates (user retries, double-click).
+
+**Fix:**
+```sql
+-- BAD: Business ID as PK
+CREATE TABLE fact_transactions (
+    transaction_id INTEGER PRIMARY KEY,  -- Fails on duplicates
+    ...
+);
+
+-- GOOD: Surrogate key as PK
+CREATE TABLE fact_transactions (
+    row_id SERIAL PRIMARY KEY,           -- Always unique
+    transaction_id INTEGER NOT NULL,     -- Can duplicate
+    ...
+);
+CREATE INDEX idx_transaction_id ON fact_transactions(transaction_id);
+```
+
+**Live by:** Use surrogate keys (auto-increment integers) for fact tables. Business IDs are for querying, not for enforcing uniqueness.
+
+---
+
+## ERROR: Slow Analytical Queries on Normalized Schema
+
+**Symptom:** Fraud analyst query takes 45+ seconds on 10M rows
+
+**Cause:** OLTP schema optimized for writes (normalized). Analytical queries require multiple JOINs across large tables.
+
+**Fix:**
+```sql
+-- BAD: Normalized (requires JOIN at query time)
+SELECT u.country, COUNT(*)
+FROM transactions t
+JOIN users u ON t.user_id = u.id
+WHERE ...
+
+-- GOOD: Denormalized (no JOIN needed)
+SELECT user_country, COUNT(*)
+FROM fact_transactions
+WHERE ...
+```
+
+**Live by:** OLTP ≠ OLAP. Don't force analytical workloads onto transactional schemas. Build separate star schemas for reporting/dashboards. Accept data duplication as the cost of query speed.

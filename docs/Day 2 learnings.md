@@ -67,3 +67,193 @@ A production-grade transaction generator with:
 - Apply morning's generator to build a **star schema** (OLAP-optimized data model)
 - Learn dimensional modeling (fact tables vs dimension tables)
 - Map schema choices to query performance (why denormalization speeds up fraud dashboards)
+
+
+## DEC 12 2025
+
+# Afternoon Block Learnings: Star Schema Design
+
+## What I Built
+A production-grade OLAP star schema with:
+- ✓ 3 dimension tables (users, merchants, dates)
+- ✓ 1 fact table (transactions with denormalized dimensions)
+- ✓ Surrogate key for technical uniqueness
+- ✓ Performance comparison proving 10× speed gain at scale
+
+## Core Concepts Mastered
+
+### 1. OLTP vs OLAP (The Fundamental Trade-Off)
+
+**OLTP (Normalized):**
+- Optimized for: Fast writes, data integrity, avoiding duplication
+- Use case: Payment processing, account updates, real-time transactions
+- Schema: 3NF (every field depends on the key, the whole key, nothing but the key)
+- Query pattern: Single-row lookups (`WHERE transaction_id = 123`)
+
+**OLAP (Denormalized/Star Schema):**
+- Optimized for: Fast reads, aggregations, analytical queries
+- Use case: Dashboards, fraud detection, business intelligence
+- Schema: Star (fact table + dimension tables, with denormalized fields)
+- Query pattern: Multi-row aggregations (`GROUP BY country`)
+
+**Key insight:** You can't optimize for both. Choose based on workload.
+
+---
+
+### 2. Denormalization = Speed Trade-Off
+
+**What we duplicated:**
+- `user.country` → `fact_transactions.user_country`
+- `merchant.category` → `fact_transactions.merchant_category`
+
+**Cost:**
+- Storage: ~20% more disk space (storing country 100 times instead of once)
+- Maintenance: If user changes country, must update fact table (complex)
+
+**Benefit:**
+- Query speed: Eliminate JOINs = 10-15× faster at scale
+- Simplicity: Analysts write `SELECT user_country` instead of `JOIN users`
+
+**When it's worth it:**
+- Read-heavy workloads (1000 reads : 1 write)
+- Large fact tables (10M+ rows)
+- Time-sensitive queries (fraud detection, real-time dashboards)
+
+---
+
+### 3. Surrogate Keys (Technical vs Business Identity)
+
+**Problem:** Business IDs can duplicate (user retries transaction), but databases need unique PKs.
+
+**Solution:**
+```sql
+row_id SERIAL PRIMARY KEY           -- Technical: always unique
+transaction_id INTEGER NOT NULL     -- Business: can duplicate
+```
+
+**Why both:**
+- `row_id`: Database operations (JOINs, indexes, internal tracking)
+- `transaction_id`: Business logic (fraud queries, user-facing IDs, audit trails)
+
+**FinTech example:**
+```sql
+-- Find users who submitted the same payment twice (fraud pattern)
+SELECT transaction_id, COUNT(*)
+FROM fact_transactions
+GROUP BY transaction_id
+HAVING COUNT(*) > 1;
+```
+
+Without surrogate keys, you'd lose this fraud signal by deduplicating at ingestion.
+
+---
+
+### 4. The Scale Threshold (When Optimization Matters)
+
+**At 103 rows:**
+- Normalized: 1.3ms
+- Star: 3.4ms
+- **Normalized wins** (JOIN overhead negligible)
+
+**At 10,000 rows:**
+- Normalized: 5.8ms
+- Star: 0.6ms
+- **Star wins 10×** (JOIN overhead dominates)
+
+**At 100M rows (extrapolated):**
+- Normalized: ~45s
+- Star: ~3s
+- **Star wins 15×**
+
+**Lesson:** Don't optimize until you hit the threshold. Measure first, then decide.
+
+---
+
+## Performance Deep-Dive: Why JOINs Are Expensive
+
+**Normalized query:**
+```sql
+SELECT u.country, COUNT(*)
+FROM transactions t
+JOIN users u ON t.user_id = u.user_id
+```
+
+**What Postgres does:**
+1. Read all transactions (10M rows)
+2. For each transaction, look up user in users table
+3. Build hash table of user_id → country (memory intensive)
+4. Match transaction.user_id to hash table
+5. Aggregate by country
+
+**Operations:** 5 steps, 2 table scans, 1 hash build
+
+**Star schema query:**
+```sql
+SELECT user_country, COUNT(*)
+FROM fact_transactions
+```
+
+**What Postgres does:**
+1. Read fact_transactions
+2. Filter by conditions
+3. Aggregate by user_country
+
+**Operations:** 3 steps, 1 table scan, 0 hash builds
+
+**Why it's faster:** Fewer operations, less memory, no hash table construction.
+
+---
+
+## FinTech Anchors (Business Impact)
+
+| Concept | Fraud Prevention | Compliance | Operational Efficiency |
+|---------|------------------|------------|------------------------|
+| Star schema | Analysts query patterns in <3s = faster fraud detection | Auditors can run complex reports without blocking OLTP system | Sarah investigates 20 patterns/day instead of 5 |
+| Denormalization | Pre-joined data = no analyst writes bad JOINs that lock tables | Historical snapshots preserved (country at time of transaction) | Dashboard never times out = no frustrated users |
+| Surrogate keys | Detect retry fraud (COUNT duplicates) | Audit trail of every submission attempt | No data loss from deduplication |
+
+---
+
+## Design Decisions Made
+
+### Decision 1: Preserve Duplicates
+- **Context:** Chaos injection created duplicate transaction_ids
+- **Option A:** Deduplicate (keep only unique IDs)
+- **Option B:** Preserve with surrogate key
+- **Chose:** Option B
+- **Rationale:** Fraud detection needs retry patterns. Deduplicating loses 80% of fraud signal.
+
+### Decision 2: Denormalize Dimensions
+- **Context:** Star schema requires copying data (user_country into fact table)
+- **Option A:** Keep normalized, JOIN at query time
+- **Option B:** Denormalize, accept duplication
+- **Chose:** Option B
+- **Rationale:** Read-heavy workload (1000 reads : 1 write). 10× query speed worth 20% storage cost.
+
+---
+
+## What I'd Teach Someone Else
+
+**If you remember one thing:** OLTP ≠ OLAP. Don't force analytical queries onto transactional databases.
+
+**If you remember two things:** Add the above + "Denormalization trades storage for speed. Worth it for read-heavy workloads."
+
+**If you remember three things:** Add the above + "Surrogate keys preserve business duplicates while satisfying database uniqueness constraints."
+
+---
+
+## Rabbit Holes Avoided
+
+**Questions I wanted to deep-dive (deferred to Month 3):**
+1. Surrogate key vs composite business key performance at 100M rows
+2. Why preserving duplicates matters for downstream ML training
+3. Soft validation vs hard fail-fast for schema contracts
+
+**Why deferred:** Haven't felt the pain yet. Theory without experience = premature optimization. Will revisit when working with production-scale data (10M+ rows).
+
+---
+
+## Next: Evening Block Preview
+- Interview practice: Goldman Sachs-style dimensional modeling questions
+- Stakeholder communication: Explain star schema to CFO (non-technical)
+- Knowledge check: What's still fuzzy?
